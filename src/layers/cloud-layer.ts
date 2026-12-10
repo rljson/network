@@ -50,14 +50,15 @@ export interface CloudHttpClient {
    * @param endpoint - Cloud service base URL
    * @param info - This node's info
    * @param apiKey - Optional API key
-   * @param tenantId - Optional tenant identifier (required by hosted CloudCoordinator)
+   * @param siteId - Optional key of this site at the coordinator (required by
+   *   coordinators that serve several sites)
    * @returns The peer list response from the cloud
    */
   register(
     endpoint: string,
     info: NodeInfo,
     apiKey?: string,
-    tenantId?: string,
+    siteId?: string,
   ): Promise<CloudPeerListResponse>;
 
   /**
@@ -66,7 +67,8 @@ export interface CloudHttpClient {
    * @param nodeId - This node's ID
    * @param domain - This node's domain
    * @param apiKey - Optional API key
-   * @param tenantId - Optional tenant identifier (required by hosted CloudCoordinator)
+   * @param siteId - Optional key of this site at the coordinator (required by
+   *   coordinators that serve several sites)
    * @returns The peer list response from the cloud
    */
   poll(
@@ -74,7 +76,7 @@ export interface CloudHttpClient {
     nodeId: NodeId,
     domain: string,
     apiKey?: string,
-    tenantId?: string,
+    siteId?: string,
   ): Promise<CloudPeerListResponse>;
 
   /**
@@ -83,19 +85,55 @@ export interface CloudHttpClient {
    * @param nodeId - This node's ID
    * @param probes - Probe results to report
    * @param apiKey - Optional API key
-   * @param tenantId - Optional tenant identifier (required by hosted CloudCoordinator)
+   * @param siteId - Optional key of this site at the coordinator (required by
+   *   coordinators that serve several sites)
    */
   reportProbes(
     endpoint: string,
     nodeId: NodeId,
     probes: PeerProbe[],
     apiKey?: string,
-    tenantId?: string,
+    siteId?: string,
   ): Promise<void>;
 }
 
 /** Factory type for creating a CloudHttpClient */
 export type CreateCloudHttpClient = () => CloudHttpClient;
+
+// .............................................................................
+
+/**
+ * The name the site key carries on the wire: the body field of `/register`
+ * and `/probes`, and the query parameter of `/peers`.
+ *
+ * It stays `tenantId` for compatibility: coordinators already deployed read
+ * the key under this name. Only the TypeScript API calls it `siteId`.
+ */
+const siteIdWireName = 'tenantId';
+
+// .............................................................................
+
+/**
+ * Resolve the site key of a cloud configuration.
+ *
+ * `siteId` is the key; the deprecated `tenantId` is read when `siteId` is
+ * absent. Both given with different values is a configuration error: which
+ * one was meant cannot be told, and a wrong key would register the node with
+ * a different site.
+ * @param config - The cloud configuration
+ * @returns The site key, or undefined if none is configured
+ */
+function resolveSiteId(config?: CloudConfig): string | undefined {
+  const siteId = config?.siteId;
+  const tenantId = config?.tenantId;
+  if (siteId !== undefined && tenantId !== undefined && siteId !== tenantId) {
+    throw new Error(
+      `CloudConfig: siteId "${siteId}" and the deprecated tenantId ` +
+        `"${tenantId}" differ. Set siteId only.`,
+    );
+  }
+  return siteId ?? tenantId;
+}
 
 // .............................................................................
 
@@ -109,7 +147,7 @@ export function defaultCreateCloudHttpClient(): CloudHttpClient {
       endpoint: string,
       info: NodeInfo,
       apiKey?: string,
-      tenantId?: string,
+      siteId?: string,
     ): Promise<CloudPeerListResponse> {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -117,7 +155,7 @@ export function defaultCreateCloudHttpClient(): CloudHttpClient {
       if (apiKey) headers['x-api-key'] = apiKey;
 
       const body: Record<string, unknown> = { ...info };
-      if (tenantId) body['tenantId'] = tenantId;
+      if (siteId) body[siteIdWireName] = siteId;
 
       const res = await fetch(`${endpoint}/register`, {
         method: 'POST',
@@ -137,13 +175,13 @@ export function defaultCreateCloudHttpClient(): CloudHttpClient {
       nodeId: NodeId,
       domain: string,
       apiKey?: string,
-      tenantId?: string,
+      siteId?: string,
     ): Promise<CloudPeerListResponse> {
       const headers: Record<string, string> = {};
       if (apiKey) headers['x-api-key'] = apiKey;
 
       const params = new URLSearchParams({ nodeId, domain });
-      if (tenantId) params.set('tenantId', tenantId);
+      if (siteId) params.set(siteIdWireName, siteId);
 
       const res = await fetch(`${endpoint}/peers?${params.toString()}`, {
         method: 'GET',
@@ -162,7 +200,7 @@ export function defaultCreateCloudHttpClient(): CloudHttpClient {
       nodeId: NodeId,
       probes: PeerProbe[],
       apiKey?: string,
-      tenantId?: string,
+      siteId?: string,
     ): Promise<void> {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -170,7 +208,7 @@ export function defaultCreateCloudHttpClient(): CloudHttpClient {
       if (apiKey) headers['x-api-key'] = apiKey;
 
       const body: Record<string, unknown> = { nodeId, probes };
-      if (tenantId) body['tenantId'] = tenantId;
+      if (siteId) body[siteIdWireName] = siteId;
 
       const res = await fetch(`${endpoint}/probes`, {
         method: 'POST',
@@ -250,6 +288,9 @@ export class CloudLayer implements DiscoveryLayer {
   private _listeners = new Map<string, Set<Listener>>();
   private readonly _httpClient: CloudHttpClient;
 
+  /** The key of this site at the coordinator: `siteId`, else `tenantId`. */
+  private readonly _siteId: string | undefined;
+
   // Backoff state
   private _consecutivePollFailures = 0;
   private _basePollIntervalMs = 30000;
@@ -259,13 +300,18 @@ export class CloudLayer implements DiscoveryLayer {
 
   /**
    * Create a CloudLayer.
-   * @param _config - Cloud configuration (endpoint, apiKey, pollInterval)
+   *
+   * Throws if `siteId` and the deprecated `tenantId` are both given and
+   * differ.
+   * @param _config - Cloud configuration (endpoint, apiKey, siteId,
+   *   pollInterval)
    * @param deps - Injectable dependencies for testing
    */
   constructor(
     private readonly _config?: CloudConfig,
     deps?: CloudLayerDeps,
   ) {
+    this._siteId = resolveSiteId(_config);
     this._httpClient =
       deps?.createHttpClient?.() ?? defaultCreateCloudHttpClient();
   }
@@ -305,7 +351,7 @@ export class CloudLayer implements DiscoveryLayer {
         this._config.endpoint,
         identity.toNodeInfo(),
         this._config.apiKey,
-        this._config.tenantId,
+        this._siteId,
       );
     } catch {
       // **Unreachable now is not unreachable for ever.**
@@ -321,7 +367,7 @@ export class CloudLayer implements DiscoveryLayer {
       //
       // Seen on 2026-09-29: a workstation booted in the three seconds its
       // platform took to restart, got `503` from `/register`, and was still
-      // absent from the tenant's topology hours later.
+      // absent from the site's topology hours later.
       //
       // So: still `false`, and still falling through to broadcast — and a
       // retry left running behind it. When the cloud answers, the layer
@@ -489,7 +535,7 @@ export class CloudLayer implements DiscoveryLayer {
         this._identity.nodeId,
         probes,
         this._config.apiKey,
-        this._config.tenantId,
+        this._siteId,
       );
     } catch {
       // Report failed — cloud may be temporarily unreachable, ignore
@@ -574,7 +620,7 @@ export class CloudLayer implements DiscoveryLayer {
           this._config.endpoint,
           this._identity.toNodeInfo(),
           this._config.apiKey,
-          this._config.tenantId,
+          this._siteId,
         );
       } catch {
         this._consecutivePollFailures++;
@@ -599,7 +645,7 @@ export class CloudLayer implements DiscoveryLayer {
         this._identity.nodeId,
         this._identity.domain,
         this._config.apiKey,
-        this._config.tenantId,
+        this._siteId,
       );
     } catch {
       this._consecutivePollFailures++;

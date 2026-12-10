@@ -27,9 +27,15 @@ export interface CloudConfig {
   /** Authentication key */
   apiKey?: string;
   /**
-   * Tenant identifier for the hosted CloudCoordinator.
-   * Not required when using the embedded CloudService in
-   * ds_serverless_client_server (which ignores it).
+   * The key that identifies this site towards the cloud coordinator.
+   * Required by coordinators that serve several sites; a coordinator that
+   * serves a single site may ignore it.
+   */
+  siteId?: string;
+  /**
+   * The key that identifies this site towards the cloud coordinator.
+   * @deprecated Use `siteId`. Given together with `siteId`, both must be
+   *   equal, or the cloud layer refuses the configuration.
    */
   tenantId?: string;
   /** How often to poll in ms (default: 30000) */
