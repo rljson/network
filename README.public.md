@@ -216,6 +216,7 @@ const config: CloudConfig = {
   enabled: true,
   endpoint: 'https://cloud.example.com',
   apiKey: 'my-api-key',          // Optional Bearer token
+  siteId: 'site-1',              // Optional key of this site at the coordinator
   pollIntervalMs: 30000,         // How often to poll (default: 30000)
 };
 
@@ -235,6 +236,14 @@ await layer.reportProbes(probes);
 
 await layer.stop();
 ```
+
+`siteId` identifies this site towards the coordinator; coordinators that
+serve several sites require it. The deprecated `tenantId` is still read when
+`siteId` is absent; both given with different values make the `CloudLayer`
+constructor throw. On the wire the key keeps the name `tenantId` (body field of
+`/register` and `/probes`, query parameter of `/peers`), so existing
+coordinators keep working. `CloudHttpClient` implementations receive it as the
+`siteId` parameter.
 
 The layer drops any returned peer whose `domain` differs from its own, so a
 stray cross-domain entry from the coordinator never enters discovery or

@@ -589,6 +589,7 @@ interface NetworkConfig {
     enabled: boolean;                 // default: false (must be explicitly configured)
     endpoint: string;                 // Cloud service URL
     apiKey?: string;                  // Authentication
+    siteId?: string;                  // Key of this site at the coordinator (wire name: tenantId)
     pollIntervalMs?: number;          // How often to poll (default: 30000)
   };
 

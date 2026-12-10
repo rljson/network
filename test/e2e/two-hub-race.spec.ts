@@ -183,7 +183,7 @@ describe('E2E: Two-hub race', () => {
       cloud: {
         enabled: true,
         endpoint: 'http://coordinator.test',
-        tenantId: 'tenant',
+        siteId: 'tenant',
         pollIntervalMs: 200,
       },
     };

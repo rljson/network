@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### `siteId` names the cloud site key
+
+- **`CloudConfig.siteId`** is the key that identifies a site towards the cloud
+  coordinator. **`CloudConfig.tenantId`** still works and is deprecated: it is
+  read when `siteId` is absent. Both given with different values make the
+  `CloudLayer` constructor throw, so a node never registers under a key nobody
+  meant.
+- **`CloudHttpClient`** calls the last parameter of `register`, `poll` and
+  `reportProbes` `siteId`. Position and type are unchanged, so existing
+  implementations keep compiling.
+- **The wire format is unchanged:** the default client still sends the key as
+  `tenantId`, in the body of `/register` and `/probes` and in the query of
+  `/peers`, because deployed coordinators read it under that name.
+
 ### The rljson DNA 0.4.0: docs language first, no prompts hook
 
 - `@rljson/dna-rljson` 0.4.0, on dna-gg 2.0: the guides and templates of the

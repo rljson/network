@@ -15,6 +15,7 @@ import {
 import { NodeIdentity } from '../../src/identity/node-identity.ts';
 import type { NodeInfo } from '../../src/types/node-info.ts';
 import type { PeerProbe } from '../../src/types/peer-probe.ts';
+import type { CloudConfig } from '../../src/types/network-config.ts';
 
 // .............................................................................
 
@@ -51,21 +52,25 @@ function fakePeer(id: string, domain = 'test-domain'): NodeInfo {
  * Tracks register/poll/report calls and returns configurable responses.
  */
 class MockCloudService implements CloudHttpClient {
-  registerCalls: Array<{ endpoint: string; info: NodeInfo; apiKey?: string; tenantId?: string }> =
-    [];
+  registerCalls: Array<{
+    endpoint: string;
+    info: NodeInfo;
+    apiKey?: string;
+    siteId?: string;
+  }> = [];
   pollCalls: Array<{
     endpoint: string;
     nodeId: string;
     domain: string;
     apiKey?: string;
-    tenantId?: string;
+    siteId?: string;
   }> = [];
   reportCalls: Array<{
     endpoint: string;
     nodeId: string;
     probes: PeerProbe[];
     apiKey?: string;
-    tenantId?: string;
+    siteId?: string;
   }> = [];
 
   /** Response to return from register/poll */
@@ -84,9 +89,9 @@ class MockCloudService implements CloudHttpClient {
     endpoint: string,
     info: NodeInfo,
     apiKey?: string,
-    tenantId?: string,
+    siteId?: string,
   ): Promise<CloudPeerListResponse> {
-    this.registerCalls.push({ endpoint, info, apiKey, tenantId });
+    this.registerCalls.push({ endpoint, info, apiKey, siteId });
     if (this.registerError) throw this.registerError;
     return this.nextResponse;
   }
@@ -96,9 +101,9 @@ class MockCloudService implements CloudHttpClient {
     nodeId: string,
     domain: string,
     apiKey?: string,
-    tenantId?: string,
+    siteId?: string,
   ): Promise<CloudPeerListResponse> {
-    this.pollCalls.push({ endpoint, nodeId, domain, apiKey, tenantId });
+    this.pollCalls.push({ endpoint, nodeId, domain, apiKey, siteId });
     if (this.pollError) throw this.pollError;
     return this.nextResponse;
   }
@@ -108,9 +113,9 @@ class MockCloudService implements CloudHttpClient {
     nodeId: string,
     probes: PeerProbe[],
     apiKey?: string,
-    tenantId?: string,
+    siteId?: string,
   ): Promise<void> {
-    this.reportCalls.push({ endpoint, nodeId, probes, apiKey, tenantId });
+    this.reportCalls.push({ endpoint, nodeId, probes, apiKey, siteId });
     if (this.reportError) throw this.reportError;
   }
 }
@@ -774,7 +779,7 @@ describe('CloudLayer', () => {
       vi.unstubAllGlobals();
     });
 
-    it('register includes tenantId in body when provided', async () => {
+    it('register sends the siteId as tenantId in the body (wire name kept)', async () => {
       const client = defaultCreateCloudHttpClient();
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
@@ -783,10 +788,11 @@ describe('CloudLayer', () => {
       vi.stubGlobal('fetch', mockFetch);
 
       const info = testIdentity().toNodeInfo();
-      await client.register('https://cloud.test', info, 'key', 'tenant-42');
+      await client.register('https://cloud.test', info, 'key', 'site-42');
 
       const body = JSON.parse(mockFetch.mock.calls[0]![1].body as string);
-      expect(body.tenantId).toBe('tenant-42');
+      expect(body.tenantId).toBe('site-42');
+      expect(body.siteId).toBeUndefined();
 
       vi.unstubAllGlobals();
     });
@@ -812,7 +818,7 @@ describe('CloudLayer', () => {
       vi.unstubAllGlobals();
     });
 
-    it('poll includes tenantId in query params when provided', async () => {
+    it('poll sends the siteId as tenantId query param (wire name kept)', async () => {
       const client = defaultCreateCloudHttpClient();
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
@@ -820,10 +826,17 @@ describe('CloudLayer', () => {
       });
       vi.stubGlobal('fetch', mockFetch);
 
-      await client.poll('https://cloud.test', 'node-1', 'dom', 'key', 'tenant-42');
+      await client.poll(
+        'https://cloud.test',
+        'node-1',
+        'dom',
+        'key',
+        'site-42',
+      );
 
       const [url] = mockFetch.mock.calls[0]!;
-      expect(url).toContain('tenantId=tenant-42');
+      expect(url).toContain('tenantId=site-42');
+      expect(url).not.toContain('siteId');
 
       vi.unstubAllGlobals();
     });
@@ -894,15 +907,22 @@ describe('CloudLayer', () => {
       vi.unstubAllGlobals();
     });
 
-    it('reportProbes includes tenantId in body when provided', async () => {
+    it('reportProbes sends the siteId as tenantId in the body (wire name kept)', async () => {
       const client = defaultCreateCloudHttpClient();
       const mockFetch = vi.fn().mockResolvedValue({ ok: true });
       vi.stubGlobal('fetch', mockFetch);
 
-      await client.reportProbes('https://cloud.test', 'node-1', [], 'key', 'tenant-42');
+      await client.reportProbes(
+        'https://cloud.test',
+        'node-1',
+        [],
+        'key',
+        'site-42',
+      );
 
       const body = JSON.parse(mockFetch.mock.calls[0]![1].body as string);
-      expect(body.tenantId).toBe('tenant-42');
+      expect(body.tenantId).toBe('site-42');
+      expect(body.siteId).toBeUndefined();
 
       vi.unstubAllGlobals();
     });
@@ -935,80 +955,121 @@ describe('CloudLayer', () => {
     });
   });
 
-  // .........................................................................  
-  // tenantId forwarding
+  // .........................................................................
+  // siteId forwarding
   // .........................................................................
 
-  describe('tenantId forwarding', () => {
-    it('passes tenantId from CloudConfig to register', async () => {
-      const tenantLayer = new CloudLayer(
+  describe('siteId forwarding', () => {
+    const siteLayer = (
+      site: Partial<CloudConfig>,
+      pollIntervalMs = 60000,
+    ): CloudLayer =>
+      new CloudLayer(
         {
           enabled: true,
           endpoint: 'https://cloud.example.com',
           apiKey: 'test-key',
-          tenantId: 'tenant-abc',
-          pollIntervalMs: 60000,
+          pollIntervalMs,
+          ...site,
         },
         { createHttpClient: () => cloud },
       );
 
-      await tenantLayer.start(testIdentity());
+    it('passes siteId from CloudConfig to register', async () => {
+      const l = siteLayer({ siteId: 'site-abc' });
 
-      expect(cloud.registerCalls[0]!.tenantId).toBe('tenant-abc');
+      await l.start(testIdentity());
 
-      await tenantLayer.stop();
+      expect(cloud.registerCalls[0]!.siteId).toBe('site-abc');
+
+      await l.stop();
     });
 
-    it('passes tenantId from CloudConfig to poll', async () => {
+    it('passes siteId from CloudConfig to poll', async () => {
       vi.useFakeTimers();
 
-      const tenantLayer = new CloudLayer(
-        {
-          enabled: true,
-          endpoint: 'https://cloud.example.com',
-          apiKey: 'test-key',
-          tenantId: 'tenant-abc',
-          pollIntervalMs: 100,
-        },
-        { createHttpClient: () => cloud },
-      );
+      const l = siteLayer({ siteId: 'site-abc' }, 100);
 
-      await tenantLayer.start(testIdentity());
+      await l.start(testIdentity());
       await vi.advanceTimersByTimeAsync(101);
 
       expect(cloud.pollCalls.length).toBeGreaterThan(0);
-      expect(cloud.pollCalls[0]!.tenantId).toBe('tenant-abc');
+      expect(cloud.pollCalls[0]!.siteId).toBe('site-abc');
 
-      await tenantLayer.stop();
+      await l.stop();
       vi.useRealTimers();
     });
 
-    it('passes tenantId from CloudConfig to reportProbes', async () => {
-      const tenantLayer = new CloudLayer(
-        {
-          enabled: true,
-          endpoint: 'https://cloud.example.com',
-          apiKey: 'test-key',
-          tenantId: 'tenant-abc',
-          pollIntervalMs: 60000,
-        },
-        { createHttpClient: () => cloud },
-      );
+    it('passes siteId from CloudConfig to reportProbes', async () => {
+      const l = siteLayer({ siteId: 'site-abc' });
 
-      await tenantLayer.start(testIdentity());
-      await tenantLayer.reportProbes([]);
+      await l.start(testIdentity());
+      await l.reportProbes([]);
 
-      expect(cloud.reportCalls[0]!.tenantId).toBe('tenant-abc');
+      expect(cloud.reportCalls[0]!.siteId).toBe('site-abc');
 
-      await tenantLayer.stop();
+      await l.stop();
     });
 
-    it('omits tenantId when not set in CloudConfig', async () => {
-      await layer.start(testIdentity()); // layer has no tenantId
+    it('passes the siteId to re-registration after poll failures', async () => {
+      vi.useFakeTimers();
+
+      const l = siteLayer(
+        { siteId: 'site-abc', reRegisterAfterFailures: 1 },
+        100,
+      );
+      await l.start(testIdentity());
+      cloud.pollError = new Error('down');
+      await vi.advanceTimersByTimeAsync(101);
+      await vi.advanceTimersByTimeAsync(201);
+
+      expect(cloud.registerCalls.length).toBe(2);
+      expect(cloud.registerCalls[1]!.siteId).toBe('site-abc');
+
+      await l.stop();
+      vi.useRealTimers();
+    });
+
+    it('still reads the deprecated tenantId when siteId is absent', async () => {
+      vi.useFakeTimers();
+
+      const l = siteLayer({ tenantId: 'site-old' }, 100);
+
+      await l.start(testIdentity());
+      await vi.advanceTimersByTimeAsync(101);
+      await l.reportProbes([]);
+
+      expect(cloud.registerCalls[0]!.siteId).toBe('site-old');
+      expect(cloud.pollCalls[0]!.siteId).toBe('site-old');
+      expect(cloud.reportCalls[0]!.siteId).toBe('site-old');
+
+      await l.stop();
+      vi.useRealTimers();
+    });
+
+    it('accepts siteId and tenantId when both are equal', async () => {
+      const l = siteLayer({ siteId: 'site-abc', tenantId: 'site-abc' });
+
+      await l.start(testIdentity());
+
+      expect(cloud.registerCalls[0]!.siteId).toBe('site-abc');
+
+      await l.stop();
+    });
+
+    it('refuses siteId and tenantId when they differ', () => {
+      expect(() => siteLayer({ siteId: 'site-a', tenantId: 'site-b' })).toThrow(
+        'CloudConfig: siteId "site-a" and the deprecated tenantId "site-b" ' +
+          'differ. Set siteId only.',
+      );
+    });
+
+    it('omits siteId when not set in CloudConfig', async () => {
+      await layer.start(testIdentity()); // layer has no siteId
       await layer.reportProbes([]);
 
-      expect(cloud.registerCalls[0]!.tenantId).toBeUndefined();
-      expect(cloud.reportCalls[0]!.tenantId).toBeUndefined();
+      expect(cloud.registerCalls[0]!.siteId).toBeUndefined();
+      expect(cloud.reportCalls[0]!.siteId).toBeUndefined();
     });
   });
 
@@ -1650,9 +1711,10 @@ describe('CloudLayer', () => {
       vi.useFakeTimers();
       try {
         cloud.registerError = new Error('Cloud register failed: 503');
-        expect(await layer.start(testIdentity()), 'falls through to broadcast').toBe(
-          false,
-        );
+        expect(
+          await layer.start(testIdentity()),
+          'falls through to broadcast',
+        ).toBe(false);
         expect(layer.isActive()).toBe(false);
         const afterFirst = cloud.registerCalls.length;
 
@@ -1664,7 +1726,9 @@ describe('CloudLayer', () => {
           cloud.registerCalls.length,
           'it tried again without anybody restarting the node',
         ).toBeGreaterThan(afterFirst);
-        expect(layer.isActive(), 'and activated once it got through').toBe(true);
+        expect(layer.isActive(), 'and activated once it got through').toBe(
+          true,
+        );
       } finally {
         vi.useRealTimers();
       }
