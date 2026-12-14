@@ -239,7 +239,8 @@ await layer.stop();
 
 `siteId` identifies this site towards the coordinator; coordinators that
 serve several sites require it. The deprecated `tenantId` is still read when
-`siteId` is absent; both given with different values make the `CloudLayer`
+`siteId` is absent, so a configuration written with it keeps its key; it is
+removed only in a breaking release, announced in the changelog. Both given with different values make the `CloudLayer`
 constructor throw. On the wire the key keeps the name `tenantId` (body field of
 `/register` and `/probes`, query parameter of `/peers`), so existing
 coordinators keep working. `CloudHttpClient` implementations receive it as the

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### `tenantId` stays until a breaking release
+
+- **`CloudConfig.tenantId`** is still read when `siteId` is absent, so a
+  configuration written by hand with it keeps registering under its key.
+  It goes only in a breaking release, announced here; the deprecation note,
+  `README.public.md` and `README.architecture.md` say so.
+
+## [0.1.0]
+
 ### `siteId` names the cloud site key
 
 - **`CloudConfig.siteId`** is the key that identifies a site towards the cloud

@@ -34,8 +34,10 @@ export interface CloudConfig {
   siteId?: string;
   /**
    * The key that identifies this site towards the cloud coordinator.
-   * @deprecated Use `siteId`. Given together with `siteId`, both must be
-   *   equal, or the cloud layer refuses the configuration.
+   * @deprecated Use `siteId`. Still read when `siteId` is absent, so
+   *   existing configurations keep their key; it is removed only in a
+   *   breaking release. Given together with `siteId`, both must be equal, or
+   *   the cloud layer refuses the configuration.
    */
   tenantId?: string;
   /** How often to poll in ms (default: 30000) */
