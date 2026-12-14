@@ -297,8 +297,9 @@ Configuration (`BroadcastConfig`):
 
 - Registers with a cloud coordinator, polls for the peer list, and reports
   probe results
-- **Site key**: `CloudConfig.siteId` (deprecated alias `tenantId`, resolved
-  once in the constructor, which throws if both differ) is passed to every
+- **Site key**: `CloudConfig.siteId` (deprecated alias `tenantId`, read
+  until a breaking release removes it; resolved once in the constructor,
+  which throws if both differ) is passed to every
   `CloudHttpClient` call. The default client sends it under the wire name
   `tenantId`, which existing coordinators read
 - **Domain filtering**: although the coordinator scopes `/peers` by `domain`
